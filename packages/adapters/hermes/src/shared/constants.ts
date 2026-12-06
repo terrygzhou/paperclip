@@ -45,6 +45,7 @@ export const VALID_PROVIDERS = [
   "minimax",
   "minimax-cn",
   "kilocode",
+  "litellm",
 ] as const;
 
 /**
@@ -95,7 +96,9 @@ export const TOKEN_USAGE_REGEX =
   /tokens?[:\s]+(\d+)\s*(?:input|in)\b.*?(\d+)\s*(?:output|out)\b/i;
 
 /** Regex to extract cost from Hermes output. */
-export const COST_REGEX = /(?:cost|spent)[:\s]*\$?([\d.]+)/i;
+// Capture requires a leading digit — bare [\d.]+ matches prose ("trust cost.")
+// and yields NaN. Keep in sync with server/execute.ts (Number.isFinite guard there).
+export const COST_REGEX = /(?:cost|spent)[:\s]*\$?(\d[\d.]*)/i;
 
 /** Prefix used by Hermes for tool output lines. */
 export const TOOL_OUTPUT_PREFIX = "┊";
