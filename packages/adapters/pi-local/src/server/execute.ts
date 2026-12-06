@@ -111,6 +111,11 @@ const PI_FABRIC_GATEWAY = "fabric_exec";
 // prompt through the child's stdin (pi -p reads piped stdin raw, identical
 // to a positional message but argv-free). Both keep argv tiny and are no-ops
 // when the payloads are small.
+//
+// The kernel caps each argv element by UTF-8 BYTES (MAX_ARG_STR), not chars.
+// Guards must measure with Buffer.byteLength: CJK-heavy prompts cost up to
+// 3 bytes/char, so a String.length check lets oversized multi-byte payloads
+// through and trips spawn E2BIG before the model starts.
 const ARGV_SAFE_BYTES = 96 * 1024;
 function allowlistCoversGateway(allowlist: string): boolean {
   const tokens = allowlist.split(",").map((token) => token.trim()).filter(Boolean);
@@ -733,7 +738,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     let systemPromptArgCache: string | null = null;
     const resolveSystemPromptArg = async (): Promise<string> => {
       if (systemPromptArgCache !== null) return systemPromptArgCache;
-      if (!executionTargetIsRemote && renderedSystemPromptExtension.length > ARGV_SAFE_BYTES) {
+      const systemPromptBytes = Buffer.byteLength(renderedSystemPromptExtension, "utf8");
+      if (!executionTargetIsRemote && systemPromptBytes > ARGV_SAFE_BYTES) {
         const dir =
           systemPromptTempDir ??
           (systemPromptTempDir = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-pi-prompt-")));
@@ -742,7 +748,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         systemPromptArgCache = file;
         await onLog(
           "stdout",
-          `[paperclip] System prompt is ${renderedSystemPromptExtension.length} chars (> ${ARGV_SAFE_BYTES} bytes); passing via file ${file} to avoid spawn E2BIG.\n`,
+          `[paperclip] System prompt is ${systemPromptBytes} bytes (> ${ARGV_SAFE_BYTES}); passing via file ${file} to avoid spawn E2BIG.\n`,
         );
       } else {
         systemPromptArgCache = renderedSystemPromptExtension;
@@ -798,13 +804,14 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       // an oversized payload on a local target, omit it from argv and hand it to
       // the child through stdin (pi -p reads piped stdin raw) so a single argv
       // element never exceeds the kernel MAX_ARG_STR cap.
-      const useStdinPrompt = !executionTargetIsRemote && userPrompt.length > ARGV_SAFE_BYTES;
+      const userPromptBytes = Buffer.byteLength(userPrompt, "utf8");
+      const useStdinPrompt = !executionTargetIsRemote && userPromptBytes > ARGV_SAFE_BYTES;
       let stdinPrompt: string | undefined = undefined;
       if (useStdinPrompt) {
         stdinPrompt = userPrompt;
         await onLog(
           "stdout",
-          `[paperclip] User prompt is ${userPrompt.length} chars (> ${ARGV_SAFE_BYTES} bytes); passing via stdin to avoid spawn E2BIG.\n`,
+          `[paperclip] User prompt is ${userPromptBytes} bytes (> ${ARGV_SAFE_BYTES}); passing via stdin to avoid spawn E2BIG.\n`,
         );
       } else {
         args.push(userPrompt);
