@@ -235,8 +235,14 @@ const SESSION_ID_REGEX_LEGACY = /session[_ ](?:id|saved)[:\s]+([a-zA-Z0-9_-]+)/i
 const TOKEN_USAGE_REGEX =
   /tokens?[:\s]+(\d+)\s*(?:input|in)\b.*?(\d+)\s*(?:output|out)\b/i;
 
-/** Regex to extract cost from Hermes output. */
-const COST_REGEX = /(?:cost|spent)[:\s]*\$?([\d.]+)/i;
+/**
+ * Regex to extract cost from Hermes output (e.g. "Total cost: $0.0123").
+ * The capture REQUIRES a leading digit: a bare `[\d.]+` also matches prose
+ * like "...is a trust cost." (capturing "."), and parseFloat(".") is NaN —
+ * which fails downstream zod validation and marks successful runs as errors.
+ * Defense in depth: the consumer also guards with Number.isFinite.
+ */
+const COST_REGEX = /(?:cost|spent)[:\s]*\$?(\d[\d.]*)/i;
 
 interface ParsedOutput {
   sessionId?: string;
@@ -318,10 +324,16 @@ function parseHermesOutput(stdout: string, stderr: string): ParsedOutput {
     };
   }
 
-  // Extract cost
+  // Extract cost. COST_REGEX can match prose ("...is a trust cost.") where the
+  // captured group is just "." — parseFloat(".") is NaN, and a NaN costUsd fails
+  // downstream zod validation, marking an otherwise successful run as errored.
+  // Same guard the gateway adapter's parseCostUsd uses: accept finite numbers only.
   const costMatch = combined.match(COST_REGEX);
   if (costMatch?.[1]) {
-    result.costUsd = parseFloat(costMatch[1]);
+    const parsedCost = parseFloat(costMatch[1]);
+    if (Number.isFinite(parsedCost)) {
+      result.costUsd = parsedCost;
+    }
   }
 
   // Check for error patterns in stderr
